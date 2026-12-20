@@ -17,8 +17,8 @@ function getStatusMeta(status: KitchenOrder['status']): {
         label: 'Pending Payment',
         badgeClass: 'status-pending',
         cardClass: 'kitchen-card-pending',
-        actionLabel: 'Start Preparing',
-        nextStatus: 'preparing',
+        actionLabel: null,
+        nextStatus: null,
       };
     case 'paid':
       return {
@@ -84,7 +84,8 @@ export function KitchenDashboard() {
       if (!mountedRef.current) {
         return;
       }
-      setOrders(nextOrders);
+      // Kitchen receives only paid/preparing/ready orders (unpaid orders cannot be prepared)
+      setOrders(nextOrders.filter((order) => order.status !== 'pending_payment'));
       setError(null);
       setLastUpdated(new Date());
     } catch (err) {

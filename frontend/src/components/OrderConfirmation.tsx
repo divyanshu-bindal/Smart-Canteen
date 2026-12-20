@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchOrderById } from '../api/orderApi';
+import { PaymentApiError, processMockPayment } from '../api/paymentApi';
 import type { CreatedOrder, OrderStatus, TrackedOrder } from '../types/order';
+import type { MockPaymentOutcome } from '../types/payment';
 
 interface OrderConfirmationProps {
   order: CreatedOrder | TrackedOrder;
@@ -11,7 +13,7 @@ interface OrderConfirmationProps {
 const POLL_INTERVAL_MS = 3000;
 
 const TRACKING_STEPS: { key: OrderStatus; label: string }[] = [
-  { key: 'pending_payment', label: 'Pending Payment' },
+  { key: 'paid', label: 'Paid' },
   { key: 'preparing', label: 'Preparing' },
   { key: 'ready', label: 'Ready' },
   { key: 'collected', label: 'Collected' },
@@ -20,6 +22,7 @@ const TRACKING_STEPS: { key: OrderStatus; label: string }[] = [
 function getStepIndex(status: OrderStatus): number {
   switch (status) {
     case 'pending_payment':
+      return -1;
     case 'paid':
       return 0;
     case 'preparing':
@@ -43,13 +46,13 @@ function getStatusMeta(status: OrderStatus): {
       return {
         label: 'Pending Payment',
         pillClass: 'status-pending',
-        heading: 'Order Created!',
+        heading: 'Complete Payment',
       };
     case 'paid':
       return {
         label: 'Paid',
         pillClass: 'status-paid',
-        heading: 'Order Confirmed!',
+        heading: 'Payment Confirmed!',
       };
     case 'preparing':
       return {
@@ -108,7 +111,19 @@ export function OrderConfirmation({
   const [trackedOrder, setTrackedOrder] = useState<TrackedOrder | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+
+  const [showPaymentChoices, setShowPaymentChoices] = useState<boolean>(false);
+  const [paying, setPaying] = useState<boolean>(false);
+  const [isExpiredByTime, setIsExpiredByTime] = useState<boolean>(false);
+  const [paymentMessage, setPaymentMessage] = useState<{
+    kind: 'success' | 'failed' | 'expired';
+    text: string;
+    paymentId?: string | null;
+  } | null>(null);
+
   const inFlightRef = useRef<boolean>(false);
+  const paymentInFlightRef = useRef<boolean>(false);
+  const trackingSectionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -117,6 +132,11 @@ export function OrderConfirmation({
     setTrackedOrder(null);
     setLoading(true);
     setError(null);
+    setShowPaymentChoices(false);
+    setPaying(false);
+    setIsExpiredByTime(false);
+    setPaymentMessage(null);
+    paymentInFlightRef.current = false;
 
     async function loadOrder(isInitial = false) {
       if (inFlightRef.current) {
@@ -130,6 +150,11 @@ export function OrderConfirmation({
           return;
         }
         setTrackedOrder(latest);
+        setIsExpiredByTime(
+          latest.status === 'pending_payment' &&
+            Boolean(latest.reservationExpiresAt) &&
+            new Date(latest.reservationExpiresAt!).getTime() <= Date.now()
+        );
         setError(null);
       } catch (err) {
         if (!active || controller.signal.aborted) {
@@ -162,6 +187,92 @@ export function OrderConfirmation({
     };
   }, [order.id]);
 
+  async function refreshOrderNow() {
+    try {
+      const latest = await fetchOrderById(order.id);
+      setTrackedOrder(latest);
+      setIsExpiredByTime(
+        latest.status === 'pending_payment' &&
+          Boolean(latest.reservationExpiresAt) &&
+          new Date(latest.reservationExpiresAt!).getTime() <= Date.now()
+      );
+      setError(null);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to refresh order status.'
+      );
+    }
+  }
+
+  async function handleSimulatedPayment(outcome: MockPaymentOutcome) {
+    if (paymentInFlightRef.current) {
+      return;
+    }
+    paymentInFlightRef.current = true;
+    setPaying(true);
+    setPaymentMessage(null);
+
+    try {
+      const result = await processMockPayment({
+        orderId: order.id,
+        outcome,
+        ...(outcome === 'failed'
+          ? { failureReason: 'Simulated payment failure by user' }
+          : {}),
+      });
+
+      if (result.payment.status === 'success' && result.order.status === 'paid') {
+        setShowPaymentChoices(false);
+        setPaymentMessage({
+          kind: 'success',
+          text: result.idempotent
+            ? 'Payment was already confirmed for this order.'
+            : 'Payment confirmed! Your order has been sent to the kitchen.',
+          paymentId: result.payment.providerPaymentId,
+        });
+        await refreshOrderNow();
+        trackingSectionRef.current?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'start',
+        });
+      } else if (result.payment.status === 'failed') {
+        setPaymentMessage({
+          kind: 'failed',
+          text:
+            result.payment.failureReason ||
+            'Payment failed. Your stock is still reserved until expiry — you can retry.',
+        });
+        await refreshOrderNow();
+      }
+    } catch (err) {
+      if (
+        err instanceof PaymentApiError &&
+        (err.code === 'RESERVATION_EXPIRED' || err.code === 'INVALID_ORDER_STATUS')
+      ) {
+        setShowPaymentChoices(false);
+        setPaymentMessage({
+          kind: 'expired',
+          text:
+            err.code === 'RESERVATION_EXPIRED'
+              ? 'Your 5-minute reservation has expired and the order cannot be paid. Please place a new order.'
+              : err.message,
+        });
+        await refreshOrderNow();
+      } else {
+        setPaymentMessage({
+          kind: 'failed',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'Could not process simulated payment. Please try again.',
+        });
+      }
+    } finally {
+      paymentInFlightRef.current = false;
+      setPaying(false);
+    }
+  }
+
   const currentStatus: OrderStatus = trackedOrder?.status ?? order.status;
   const displayItems = trackedOrder?.items ?? order.items;
   const displayTotal = trackedOrder?.totalAmount ?? order.totalAmount;
@@ -171,20 +282,33 @@ export function OrderConfirmation({
   const displayStudentName = order.studentName;
   const displayCollegeId = trackedOrder?.collegeId ?? order.collegeId;
 
+  const canPay =
+    currentStatus === 'pending_payment' &&
+    !isExpiredByTime &&
+    paymentMessage?.kind !== 'expired';
+
   const statusMeta = getStatusMeta(currentStatus);
   const stepIndex = getStepIndex(currentStatus);
 
   return (
-    <section className="confirmation-card" aria-label="Order confirmation and tracking">
-      <div className="confirmation-header">
+    <section
+      className="confirmation-card"
+      aria-label="Order confirmation and tracking"
+    >
+      <div className="confirmation-header" ref={trackingSectionRef}>
         <span className={`status-pill ${statusMeta.pillClass}`}>
           {statusMeta.label}
         </span>
         <h2>{statusMeta.heading}</h2>
 
-        {currentStatus === 'pending_payment' && displayExpiry && (
+        {currentStatus === 'pending_payment' && displayExpiry && !isExpiredByTime && (
           <p className="subtitle">
             Your stock is reserved until <strong>{formatTime(displayExpiry)}</strong>.
+          </p>
+        )}
+        {currentStatus === 'paid' && (
+          <p className="subtitle">
+            Payment verified. Waiting for the kitchen to start preparing your order.
           </p>
         )}
         {currentStatus === 'preparing' && (
@@ -205,7 +329,79 @@ export function OrderConfirmation({
               : ''}
           </p>
         )}
+        {(currentStatus === 'expired' || isExpiredByTime) && (
+          <p className="subtitle">
+            Your 5-minute stock reservation has expired. Reserved items are returned to the menu.
+          </p>
+        )}
       </div>
+
+      {paymentMessage && paymentMessage.kind === 'success' && (
+        <div className="payment-success-banner" role="status">
+          <strong>{paymentMessage.text}</strong>
+          {paymentMessage.paymentId && (
+            <span className="payment-ref">Ref: {paymentMessage.paymentId}</span>
+          )}
+        </div>
+      )}
+
+      {paymentMessage && paymentMessage.kind === 'failed' && (
+        <div className="inline-error" role="alert">
+          <strong>Payment Failed:</strong> {paymentMessage.text}
+        </div>
+      )}
+
+      {(paymentMessage?.kind === 'expired' ||
+        currentStatus === 'expired' ||
+        isExpiredByTime) && (
+        <div className="payment-warning-banner" role="alert">
+          {paymentMessage?.kind === 'expired'
+            ? paymentMessage.text
+            : 'Reservation expired. This order can no longer be paid — please place a new order from the menu.'}
+        </div>
+      )}
+
+      {canPay && (
+        <div className="payment-box" aria-label="Simulated payment">
+          <div className="payment-box-header">
+            <strong>Simulated Payment (Demo Mode)</strong>
+            <span className="payment-amount">{formatMoney(displayTotal)}</span>
+          </div>
+          <p className="payment-box-note">
+            No real money is charged. Choose a simulated payment result to test the order flow.
+          </p>
+
+          {!showPaymentChoices ? (
+            <button
+              type="button"
+              className="primary-button summary-checkout-btn"
+              disabled={paying}
+              onClick={() => setShowPaymentChoices(true)}
+            >
+              {paymentMessage?.kind === 'failed' ? 'Retry Payment' : 'Pay Now'}
+            </button>
+          ) : (
+            <div className="payment-actions">
+              <button
+                type="button"
+                className="btn-success"
+                disabled={paying}
+                onClick={() => handleSimulatedPayment('success')}
+              >
+                {paying ? 'Processing...' : 'Simulate Success'}
+              </button>
+              <button
+                type="button"
+                className="btn-danger-outline"
+                disabled={paying}
+                onClick={() => handleSimulatedPayment('failed')}
+              >
+                {paying ? 'Processing...' : 'Simulate Failure'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {stepIndex >= 0 && (
         <ol className="progress-steps" aria-label="Order status progression">
@@ -276,9 +472,6 @@ export function OrderConfirmation({
 
       <p className="payment-placeholder-note">
         Status refreshes automatically every 3 seconds.
-        {currentStatus === 'pending_payment'
-          ? ' Payment integration is not enabled yet.'
-          : ''}
       </p>
 
       <button type="button" className="primary-button" onClick={onBackToMenu}>

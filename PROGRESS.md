@@ -55,11 +55,11 @@ Background service: `backend/src/services/orderExpiryService.js` runs on startup
 - Pickup Counter Dashboard (`PickupDashboard.tsx`) with `ready` order filtering, token search, 3-second polling, and `Mark Collected`
 - Automatic unpaid order expiry & single-release stock restoration (verified end-to-end with before/after stock checks)
 - Simulated (mock) payment backend (`POST /api/payments/mock`, `paymentService.js`) with transaction/row locking, reservation expiry verification, failure + retry support, idempotency, and kitchen API restricted to `paid → preparing` (verified end-to-end)
+- Frontend simulated payment workflow (`payment.ts`, `paymentApi.ts`, updated `OrderConfirmation.tsx`) with **Pay Now**, **Simulate Success / Failure**, loading/duplicate-click guard, failure retry, expired reservation handling, and `KitchenDashboard.tsx` filtered to display only paid/preparing/ready orders (build verified)
 - Git initialized on `main`, initial commit pushed to GitHub (`origin/main`)
 
 ## Pending Features
 
-- Frontend simulated payment UI (Pay Now / Simulate Success / Simulate Failure / Retry buttons connected to `POST /api/payments/mock`)
 - Late payment success after expiry auto-refund handling (if real gateway webhooks are ever added)
 - Authentication & role-based access control (`bcrypt`, JWT, staff accounts, protected routes)
 - Admin / Operator Dashboard (categories, menu CRUD, safe incremental restocking, orders/payments view)
@@ -70,7 +70,7 @@ Background service: `backend/src/services/orderExpiryService.js` runs on startup
 ## Known Limitations
 
 - **No authentication / RBAC:** Kitchen and Pickup views are open via header tabs; `POST /api/orders` and `GET /api/orders/student/:collegeId` rely on the submitted college ID without login.
-- **No payment UI yet:** Backend `POST /api/payments/mock` is implemented and tested, but the Student checkout/confirmation screen does not yet have simulated payment buttons. Kitchen now rejects `pending_payment → preparing` (`409`).
+- **Simulated payments only:** No real payment gateway or merchant credentials are integrated. Backend `POST /api/payments/mock` and frontend demo buttons simulate payment success, failure, and retry. Kitchen rejects `pending_payment → preparing` (`409`) and hides unpaid orders.
 - **Hardcoded API URL:** `http://localhost:5000` is hardcoded in `frontend/src/api/menuApi.ts` and `frontend/src/api/orderApi.ts`.
 - **Manual restart for `.env` changes:** `node --watch` watches `.js` files only, not `backend/.env`.
 - **Stale cart stock snapshot:** `CartItem.item` caches the `MenuItem` snapshot from when it was added (backend still enforces live stock).
@@ -79,7 +79,7 @@ Background service: `backend/src/services/orderExpiryService.js` runs on startup
 
 ## Recommended Next Development Task
 
-Implement the **frontend simulated payment UI** connected to `POST /api/payments/mock`:
-1. Add simulated **Pay (Success)** and **Simulate Failure** / **Retry** controls on the Student order confirmation/tracking screen for `pending_payment` orders.
-2. Disable kitchen `Start Preparing` button for `pending_payment` orders so the UI matches the new backend rule (`paid → preparing`).
-3. Keep tracking live status progression (`Pending Payment → Paid → Preparing → Ready → Collected`).
+Implement **Authentication & Role-Based Access Control (RBAC)**:
+1. Add `bcrypt` and `jsonwebtoken` (with `JWT_SECRET` in `backend/.env`).
+2. Build register/login APIs using the existing `users` table (`student`, `kitchen`, `pickup`, `admin`).
+3. Protect Kitchen, Pickup, and Admin endpoints and views by role, and switch `POST /api/orders` to read `user_id` from the authenticated student's token.
