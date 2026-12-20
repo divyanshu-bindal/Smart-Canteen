@@ -12,9 +12,8 @@ const COLLEGE_ID_PATTERN = /^[A-Za-z0-9-]+$/;
 const KITCHEN_STATUSES = ['pending_payment', 'paid', 'preparing', 'ready'];
 
 // Allowed Kitchen & Pickup Dashboard status transitions.
-// Note: Once payment integration is added, restrict 'preparing' transitions to 'paid' orders only.
+// Unpaid orders (pending_payment) cannot enter kitchen preparation.
 const ALLOWED_KITCHEN_TRANSITIONS = {
-  pending_payment: ['preparing'],
   paid: ['preparing'],
   preparing: ['ready'],
   ready: ['collected'],

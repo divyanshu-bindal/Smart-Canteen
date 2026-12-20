@@ -37,7 +37,8 @@ Seed data (`backend/src/db/seed.sql`): 5 categories and 14 sample JIET canteen m
 - `GET /api/orders` — list active kitchen/pickup orders (`pending_payment`, `paid`, `preparing`, `ready`) with batched items (`backend/src/routes/orderRoutes.js`)
 - `GET /api/orders/student/:collegeId` — list orders for a specific student college ID (`backend/src/routes/orderRoutes.js`)
 - `GET /api/orders/:id` — fetch one order (any status, including `collected` and `expired`) with items and timestamps (`backend/src/routes/orderRoutes.js`)
-- `PATCH /api/orders/:id/status` — transactional status updates (`pending_payment`/`paid` → `preparing` → `ready` → `collected`) (`backend/src/routes/orderRoutes.js`)
+- `PATCH /api/orders/:id/status` — transactional status updates (`paid` → `preparing` → `ready` → `collected`; unpaid `pending_payment` orders rejected with `409`) (`backend/src/routes/orderRoutes.js`)
+- `POST /api/payments/mock` — transactional, idempotent simulated payment endpoint (`outcome`: `"success"` or `"failed"`). Verifies `pending_payment` status and active unexpired reservations with `FOR UPDATE` row locks (`backend/src/routes/paymentRoutes.js`, `backend/src/services/paymentService.js`)
 
 Background service: `backend/src/services/orderExpiryService.js` runs on startup and every 30 seconds to expire unpaid `pending_payment` orders past `reservation_expires_at`, release `active` reservations once, restore `menu_items.stock_qty`, and mark `initiated` payments as `failed`.
 
@@ -53,12 +54,13 @@ Background service: `backend/src/services/orderExpiryService.js` runs on startup
 - Kitchen Dashboard (`KitchenDashboard.tsx`) with 3-second polling and status transitions (`Start Preparing`, `Mark Ready`)
 - Pickup Counter Dashboard (`PickupDashboard.tsx`) with `ready` order filtering, token search, 3-second polling, and `Mark Collected`
 - Automatic unpaid order expiry & single-release stock restoration (verified end-to-end with before/after stock checks)
+- Simulated (mock) payment backend (`POST /api/payments/mock`, `paymentService.js`) with transaction/row locking, reservation expiry verification, failure + retry support, idempotency, and kitchen API restricted to `paid → preparing` (verified end-to-end)
 - Git initialized on `main`, initial commit pushed to GitHub (`origin/main`)
 
 ## Pending Features
 
-- Simulated (mock) payment flow (success, failure, retry, and late-payment-after-expiry auto-refund handling)
-- Tightening Kitchen transitions so only `paid` orders can move to `preparing`
+- Frontend simulated payment UI (Pay Now / Simulate Success / Simulate Failure / Retry buttons connected to `POST /api/payments/mock`)
+- Late payment success after expiry auto-refund handling (if real gateway webhooks are ever added)
 - Authentication & role-based access control (`bcrypt`, JWT, staff accounts, protected routes)
 - Admin / Operator Dashboard (categories, menu CRUD, safe incremental restocking, orders/payments view)
 - Refund request and Admin approval/processing workflow
@@ -68,7 +70,7 @@ Background service: `backend/src/services/orderExpiryService.js` runs on startup
 ## Known Limitations
 
 - **No authentication / RBAC:** Kitchen and Pickup views are open via header tabs; `POST /api/orders` and `GET /api/orders/student/:collegeId` rely on the submitted college ID without login.
-- **No payment confirmation yet:** Initial payment rows stay `initiated` until expiry or future mock payment implementation; Kitchen temporarily allows `pending_payment → preparing`.
+- **No payment UI yet:** Backend `POST /api/payments/mock` is implemented and tested, but the Student checkout/confirmation screen does not yet have simulated payment buttons. Kitchen now rejects `pending_payment → preparing` (`409`).
 - **Hardcoded API URL:** `http://localhost:5000` is hardcoded in `frontend/src/api/menuApi.ts` and `frontend/src/api/orderApi.ts`.
 - **Manual restart for `.env` changes:** `node --watch` watches `.js` files only, not `backend/.env`.
 - **Stale cart stock snapshot:** `CartItem.item` caches the `MenuItem` snapshot from when it was added (backend still enforces live stock).
@@ -77,8 +79,7 @@ Background service: `backend/src/services/orderExpiryService.js` runs on startup
 
 ## Recommended Next Development Task
 
-Implement the **simulated (mock) payment flow** behind a dedicated payment service (`backend/src/services/paymentService.js`):
-1. Add mock payment endpoints for success, failure, and retry.
-2. Confirm `paid` only when `inventory_reservations` rows are still `active` and `expires_at > NOW()` (inside a locked transaction).
-3. Handle late payment success after expiry safely (record payment `success`, keep order `expired`, auto-create a `refunds` request).
-4. Restrict Kitchen Dashboard transitions so only `paid` orders can move to `preparing`.
+Implement the **frontend simulated payment UI** connected to `POST /api/payments/mock`:
+1. Add simulated **Pay (Success)** and **Simulate Failure** / **Retry** controls on the Student order confirmation/tracking screen for `pending_payment` orders.
+2. Disable kitchen `Start Preparing` button for `pending_payment` orders so the UI matches the new backend rule (`paid → preparing`).
+3. Keep tracking live status progression (`Pending Payment → Paid → Preparing → Ready → Collected`).

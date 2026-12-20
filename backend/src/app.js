@@ -6,6 +6,7 @@ const { pool, testConnection } = require('./config/db');
 const { startOrderExpiryJob } = require('./services/orderExpiryService');
 const menuRoutes = require('./routes/menuRoutes');
 const orderRoutes = require('./routes/orderRoutes');
+const paymentRoutes = require('./routes/paymentRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -55,6 +56,9 @@ app.use('/api/menu', menuRoutes);
 
 // Order routes
 app.use('/api/orders', orderRoutes);
+
+// Payment routes (simulated/mock only)
+app.use('/api/payments', paymentRoutes);
 
 app.listen(PORT, async () => {
   console.log(`Server running on http://localhost:${PORT}`);
