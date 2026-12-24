@@ -73,6 +73,7 @@ Background service: `backend/src/services/orderExpiryService.js` runs on startup
 - **Simulated payments only:** No real payment gateway or merchant credentials are integrated. Backend `POST /api/payments/mock` and frontend demo buttons simulate payment success, failure, and retry. Kitchen rejects `pending_payment → preparing` (`409`) and hides unpaid orders.
 - **Hardcoded API URL:** `http://localhost:5000` is hardcoded in `frontend/src/api/menuApi.ts` and `frontend/src/api/orderApi.ts`.
 - **Manual restart for `.env` changes:** `node --watch` watches `.js` files only, not `backend/.env`.
+- **MySQL public key retrieval:** Controlled by `DB_ALLOW_PUBLIC_KEY_RETRIEVAL` (defaults to `false`). Enable (`true`) in local `backend/.env` only for trusted local development without TLS.
 - **Stale cart stock snapshot:** `CartItem.item` caches the `MenuItem` snapshot from when it was added (backend still enforces live stock).
 - **Placeholder test script:** `backend/package.json` still has the default failing `test` script.
 - **Unused Vite template assets:** `frontend/src/assets/hero.png`, `react.svg`, `vite.svg`, `frontend/public/icons.svg`, and `frontend/README.md`.
