@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import type { AuthUser } from '../types/auth';
 import type { CartItem } from '../types/cart';
 
 interface CartSectionProps {
@@ -7,11 +7,13 @@ interface CartSectionProps {
   totalPaise: number;
   submitting: boolean;
   checkoutError: string | null;
+  currentUser: AuthUser | null;
   onUpdateQuantity: (menuItemId: number, nextQty: number) => void;
   onRemoveItem: (menuItemId: number) => void;
   onClearCart: () => void;
   onBackToMenu: () => void;
-  onCheckout: (studentName: string, collegeId: string) => Promise<void>;
+  onCheckout: () => Promise<void>;
+  onRequireLogin: () => void;
 }
 
 function formatPaise(paise: number): string {
@@ -29,37 +31,14 @@ export function CartSection({
   totalPaise,
   submitting,
   checkoutError,
+  currentUser,
   onUpdateQuantity,
   onRemoveItem,
   onClearCart,
   onBackToMenu,
   onCheckout,
+  onRequireLogin,
 }: CartSectionProps) {
-  const [studentName, setStudentName] = useState('');
-  const [collegeId, setCollegeId] = useState('');
-  const [formError, setFormError] = useState<string | null>(null);
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmedName = studentName.trim();
-    const trimmedId = collegeId.trim().toUpperCase();
-
-    if (trimmedName.length < 2) {
-      setFormError('Please enter your full name (at least 2 characters).');
-      return;
-    }
-
-    if (!/^[A-Za-z0-9-]{3,30}$/.test(trimmedId)) {
-      setFormError(
-        'Please enter a valid college ID (3-30 letters, numbers, or hyphens).'
-      );
-      return;
-    }
-
-    setFormError(null);
-    await onCheckout(trimmedName, trimmedId);
-  }
-
   if (cart.length === 0) {
     return (
       <section className="cart-container" aria-label="Shopping cart">
@@ -73,8 +52,6 @@ export function CartSection({
       </section>
     );
   }
-
-  const displayedError = formError || checkoutError;
 
   return (
     <section className="cart-container" aria-label="Shopping cart">
@@ -160,52 +137,46 @@ export function CartSection({
             <span>{formatPaise(totalPaise)}</span>
           </div>
 
-          <form className="checkout-form" onSubmit={handleSubmit} noValidate>
-            <div className="form-field">
-              <label htmlFor="student-name">Student Name</label>
-              <input
-                id="student-name"
-                type="text"
-                value={studentName}
-                onChange={(e) => setStudentName(e.target.value)}
-                placeholder="e.g., Rahul Sharma"
-                maxLength={100}
-                disabled={submitting}
-                required
-              />
-            </div>
-
-            <div className="form-field">
-              <label htmlFor="college-id">College ID / Roll No.</label>
-              <input
-                id="college-id"
-                type="text"
-                value={collegeId}
-                onChange={(e) => setCollegeId(e.target.value)}
-                placeholder="e.g., 24EJICS001"
-                maxLength={30}
-                disabled={submitting}
-                required
-              />
-            </div>
-
-            {displayedError && (
-              <div className="inline-error" role="alert">
-                {displayedError}
+          {currentUser && currentUser.role === 'student' ? (
+            <div className="checkout-form">
+              <div className="auth-student-info">
+                <span className="meta-label">Ordering as</span>
+                <strong>{currentUser.fullName}</strong>
+                <span className="kitchen-time">{currentUser.collegeId}</span>
               </div>
-            )}
 
-            <button
-              type="submit"
-              className="primary-button summary-checkout-btn"
-              disabled={submitting}
-            >
-              {submitting ? 'Reserving Order...' : 'Checkout'}
-            </button>
-            <p className="summary-note">
-              Stock will be held for 5 minutes. Payment is not enabled yet.
-            </p>
-          </form>
+              {checkoutError && (
+                <div className="inline-error" role="alert">
+                  {checkoutError}
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="primary-button summary-checkout-btn"
+                disabled={submitting}
+                onClick={onCheckout}
+              >
+                {submitting ? 'Reserving Order...' : 'Checkout'}
+              </button>
+              <p className="summary-note">
+                Stock will be held for 5 minutes while you complete simulated payment.
+              </p>
+            </div>
+          ) : (
+            <div className="checkout-form">
+              <p className="summary-note">
+                Please sign in with a student account to place your order.
+              </p>
+              <button
+                type="button"
+                className="primary-button summary-checkout-btn"
+                onClick={onRequireLogin}
+              >
+                Sign In to Checkout
+              </button>
+            </div>
+          )}
         </aside>
       </div>
     </section>

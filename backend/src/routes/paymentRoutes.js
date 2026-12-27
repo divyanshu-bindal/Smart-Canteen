@@ -1,11 +1,12 @@
 const express = require('express');
 const { processMockPayment } = require('../services/paymentService');
+const { authenticate, authorize } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
 // POST /api/payments/mock
-// Processes a simulated payment ('success' or 'failed') for an existing pending_payment order
-router.post('/mock', async (req, res) => {
+// Processes a simulated payment ('success' or 'failed') for the logged-in student's own order
+router.post('/mock', authenticate, authorize('student'), async (req, res) => {
   const orderId = Number(req.body?.orderId);
   const outcome =
     typeof req.body?.outcome === 'string'
@@ -28,7 +29,12 @@ router.post('/mock', async (req, res) => {
   }
 
   try {
-    const result = await processMockPayment({ orderId, outcome, failureReason });
+    const result = await processMockPayment({
+      orderId,
+      outcome,
+      failureReason,
+      requesterUserId: req.user.id,
+    });
     return res.status(result.httpStatus).json({
       status: 'ok',
       idempotent: result.idempotent,

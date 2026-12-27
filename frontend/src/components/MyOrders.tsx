@@ -1,11 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { fetchStudentOrders } from '../api/orderApi';
-import type { OrderStatus, StoredOrderRef, TrackedOrder } from '../types/order';
+import { useCallback, useEffect, useState } from 'react';
+import { fetchMyOrders } from '../api/orderApi';
+import type { OrderStatus, TrackedOrder } from '../types/order';
 
 interface MyOrdersProps {
-  savedCollegeId: string;
-  savedOrderRefs: StoredOrderRef[];
-  onCollegeIdChange: (collegeId: string) => void;
   onTrackOrder: (order: TrackedOrder) => void;
   onBackToMenu: () => void;
 }
@@ -47,40 +44,17 @@ function formatDateTime(isoDate: string): string {
   });
 }
 
-export function MyOrders({
-  savedCollegeId,
-  savedOrderRefs,
-  onCollegeIdChange,
-  onTrackOrder,
-  onBackToMenu,
-}: MyOrdersProps) {
-  const [collegeIdInput, setCollegeIdInput] = useState<string>(savedCollegeId);
-  const [activeCollegeId, setActiveCollegeId] = useState<string>(savedCollegeId);
+export function MyOrders({ onTrackOrder, onBackToMenu }: MyOrdersProps) {
   const [orders, setOrders] = useState<TrackedOrder[]>([]);
-  const [loading, setLoading] = useState<boolean>(Boolean(savedCollegeId));
+  const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (savedCollegeId && !activeCollegeId) {
-      setCollegeIdInput(savedCollegeId);
-      setActiveCollegeId(savedCollegeId);
-    }
-  }, [savedCollegeId, activeCollegeId]);
-
-  const loadOrders = useCallback(async (collegeId: string, signal?: AbortSignal) => {
-    const normalized = collegeId.trim().toUpperCase();
-    if (!normalized) {
-      setOrders([]);
-      setLoading(false);
-      return;
-    }
-
+  const loadOrders = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
 
     try {
-      const fetchedOrders = await fetchStudentOrders(normalized, signal);
+      const fetchedOrders = await fetchMyOrders(signal);
       if (signal?.aborted) {
         return;
       }
@@ -90,9 +64,7 @@ export function MyOrders({
         return;
       }
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to load your orders.'
+        err instanceof Error ? err.message : 'Unable to load your orders.'
       );
     } finally {
       if (!signal?.aborted) {
@@ -102,34 +74,13 @@ export function MyOrders({
   }, []);
 
   useEffect(() => {
-    if (!activeCollegeId) {
-      setLoading(false);
-      return;
-    }
-
     const controller = new AbortController();
-    loadOrders(activeCollegeId, controller.signal);
+    loadOrders(controller.signal);
 
     return () => {
       controller.abort();
     };
-  }, [activeCollegeId, loadOrders]);
-
-  function handleLookupSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = collegeIdInput.trim().toUpperCase();
-
-    if (!/^[A-Za-z0-9-]{3,30}$/.test(trimmed)) {
-      setFormError(
-        'Please enter a valid college ID (3-30 letters, numbers, or hyphens).'
-      );
-      return;
-    }
-
-    setFormError(null);
-    setActiveCollegeId(trimmed);
-    onCollegeIdChange(trimmed);
-  }
+  }, [loadOrders]);
 
   return (
     <section className="my-orders-container" aria-label="My Orders">
@@ -137,42 +88,19 @@ export function MyOrders({
         <div>
           <h2 className="category-title">My Orders</h2>
           <p className="kitchen-meta">
-            View and track orders placed with your college ID
+            View and track orders placed from your account
           </p>
         </div>
 
-        {activeCollegeId && (
-          <button
-            type="button"
-            className="refresh-button"
-            disabled={loading}
-            onClick={() => loadOrders(activeCollegeId)}
-          >
-            Refresh
-          </button>
-        )}
-      </div>
-
-      <form className="order-lookup-form" onSubmit={handleLookupSubmit} noValidate>
-        <input
-          type="text"
-          className="pickup-search-input"
-          aria-label="College ID"
-          placeholder="Enter your College ID (e.g., 24EJICS001)"
-          value={collegeIdInput}
-          onChange={(e) => setCollegeIdInput(e.target.value)}
-          maxLength={30}
-        />
-        <button type="submit" className="primary-button" disabled={loading}>
-          Load Orders
+        <button
+          type="button"
+          className="refresh-button"
+          disabled={loading}
+          onClick={() => loadOrders()}
+        >
+          Refresh
         </button>
-      </form>
-
-      {formError && (
-        <div className="inline-error" role="alert">
-          {formError}
-        </div>
-      )}
+      </div>
 
       {error && (
         <div className="inline-error" role="alert">
@@ -180,17 +108,7 @@ export function MyOrders({
         </div>
       )}
 
-      {!activeCollegeId ? (
-        <div className="state-box">
-          <p className="state-title">No college ID saved yet</p>
-          <p className="state-detail">
-            Place an order from the menu or enter your college ID above to view your orders.
-          </p>
-          <button type="button" className="primary-button" onClick={onBackToMenu}>
-            Browse Menu
-          </button>
-        </div>
-      ) : loading ? (
+      {loading ? (
         <div className="state-box" role="status">
           Loading your orders...
         </div>
@@ -198,9 +116,7 @@ export function MyOrders({
         <div className="state-box">
           <p className="state-title">No orders found</p>
           <p className="state-detail">
-            No orders were found for college ID <strong>{activeCollegeId}</strong>.
-            {savedOrderRefs.length > 0 &&
-              ` Recent saved tokens: ${savedOrderRefs.map((r) => r.orderCode).join(', ')}.`}
+            You haven&apos;t placed any orders yet. Browse the menu to get started.
           </p>
           <button type="button" className="primary-button" onClick={onBackToMenu}>
             Browse Menu

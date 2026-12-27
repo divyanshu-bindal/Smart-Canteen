@@ -1,3 +1,4 @@
+import { getAuthHeaders } from './authApi';
 import type {
   MockPaymentApiResponse,
   MockPaymentRequest,
@@ -23,9 +24,9 @@ export async function processMockPayment(
 ): Promise<MockPaymentResult> {
   const response = await fetch(`${API_BASE_URL}/api/payments/mock`, {
     method: 'POST',
-    headers: {
+    headers: getAuthHeaders({
       'Content-Type': 'application/json',
-    },
+    }),
     body: JSON.stringify(payload),
   });
 

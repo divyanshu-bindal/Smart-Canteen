@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const express = require('express');
 const { pool } = require('../config/db');
+const { authenticate, authorize } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
@@ -41,31 +42,6 @@ function formatPaise(paise) {
 function validateOrderPayload(body) {
   if (!body || typeof body !== 'object') {
     throw createHttpError(400, 'Invalid request body');
-  }
-
-  const studentName =
-    typeof body.studentName === 'string' ? body.studentName.trim() : '';
-  const collegeId =
-    typeof body.collegeId === 'string'
-      ? body.collegeId.trim().toUpperCase()
-      : '';
-
-  if (studentName.length < 2 || studentName.length > 100) {
-    throw createHttpError(
-      400,
-      'Please enter a valid student name (2 to 100 characters).'
-    );
-  }
-
-  if (
-    collegeId.length < 3 ||
-    collegeId.length > 30 ||
-    !COLLEGE_ID_PATTERN.test(collegeId)
-  ) {
-    throw createHttpError(
-      400,
-      'Please enter a valid college ID (3 to 30 letters, numbers, or hyphens).'
-    );
   }
 
   if (!Array.isArray(body.items) || body.items.length === 0) {
@@ -115,7 +91,7 @@ function validateOrderPayload(body) {
     quantity,
   })).sort((a, b) => a.menuItemId - b.menuItemId);
 
-  return { studentName, collegeId, items: normalizedItems };
+  return { items: normalizedItems };
 }
 
 // Reuses existing users table without schema changes until authentication is added.
@@ -181,8 +157,8 @@ async function findOrCreateStudent(connection, studentName, collegeId) {
 }
 
 // POST /api/orders
-// Validates cart, locks & reserves stock atomically, and creates a pending_payment order
-router.post('/', async (req, res) => {
+// Validates cart, locks & reserves stock atomically, and creates a pending_payment order for the logged-in student
+router.post('/', authenticate, authorize('student'), async (req, res) => {
   let payload;
   try {
     payload = validateOrderPayload(req.body);
@@ -283,11 +259,9 @@ router.post('/', async (req, res) => {
       });
     }
 
-    const { userId, displayName } = await findOrCreateStudent(
-      connection,
-      payload.studentName,
-      payload.collegeId
-    );
+    const userId = req.user.id;
+    const displayName = req.user.fullName;
+    const studentCollegeId = req.user.collegeId || `USER-${userId}`;
 
     const totalAmount = formatPaise(totalPaise);
     const tempOrderCode = `TMP-${crypto.randomUUID().slice(0, 12)}`;
@@ -300,7 +274,7 @@ router.post('/', async (req, res) => {
         userId,
         totalAmount,
         expiresAt,
-        `Checkout by ${displayName} (${payload.collegeId})`,
+        `Checkout by ${displayName} (${studentCollegeId})`,
       ]
     );
 
@@ -350,7 +324,7 @@ router.post('/', async (req, res) => {
         orderCode,
         status: 'pending_payment',
         studentName: displayName,
-        collegeId: payload.collegeId,
+        collegeId: studentCollegeId,
         totalAmount,
         reservationExpiresAt: expiresAt,
         items: preparedItems,
@@ -382,8 +356,8 @@ router.post('/', async (req, res) => {
 });
 
 // GET /api/orders
-// Returns active kitchen orders (pending_payment, paid, preparing, ready) with their items
-router.get('/', async (req, res) => {
+// Staff/admin only: returns active kitchen/pickup orders with their items
+router.get('/', authenticate, authorize('kitchen', 'pickup', 'admin'), async (req, res) => {
   try {
     const [orderRows] = await pool.query(
       `SELECT
@@ -463,13 +437,114 @@ router.get('/', async (req, res) => {
   }
 });
 
+// GET /api/orders/my
+// Student only: returns ONLY the logged-in student's own orders
+router.get('/my', authenticate, authorize('student'), async (req, res) => {
+  try {
+    const [orderRows] = await pool.query(
+      `SELECT
+         o.id,
+         o.order_code,
+         o.status,
+         o.total_amount,
+         o.reservation_expires_at,
+         o.created_at,
+         o.paid_at,
+         o.preparing_at,
+         o.ready_at,
+         o.collected_at,
+         u.full_name AS student_name,
+         u.roll_number AS college_id
+       FROM orders o
+       INNER JOIN users u ON o.user_id = u.id
+       WHERE o.user_id = ?
+       ORDER BY o.created_at DESC, o.id DESC`,
+      [req.user.id]
+    );
+
+    if (orderRows.length === 0) {
+      return res.json({ status: 'ok', count: 0, orders: [] });
+    }
+
+    const orderIds = orderRows.map((row) => row.id);
+    const [itemRows] = await pool.query(
+      `SELECT
+         id,
+         order_id,
+         menu_item_id,
+         item_name,
+         unit_price,
+         quantity,
+         line_total
+       FROM order_items
+       WHERE order_id IN (?)
+       ORDER BY id ASC`,
+      [orderIds]
+    );
+
+    const itemsByOrderId = new Map();
+    for (const item of itemRows) {
+      const list = itemsByOrderId.get(item.order_id) || [];
+      list.push({
+        id: item.id,
+        menuItemId: item.menu_item_id,
+        name: item.item_name,
+        unitPrice: item.unit_price,
+        quantity: item.quantity,
+        lineTotal: item.line_total,
+      });
+      itemsByOrderId.set(item.order_id, list);
+    }
+
+    const orders = orderRows.map((order) => ({
+      id: order.id,
+      orderCode: order.order_code,
+      status: order.status,
+      studentName: order.student_name,
+      collegeId: order.college_id,
+      totalAmount: order.total_amount,
+      reservationExpiresAt: order.reservation_expires_at,
+      createdAt: order.created_at,
+      paidAt: order.paid_at,
+      preparingAt: order.preparing_at,
+      readyAt: order.ready_at,
+      collectedAt: order.collected_at,
+      items: itemsByOrderId.get(order.id) || [],
+    }));
+
+    return res.json({ status: 'ok', count: orders.length, orders });
+  } catch (error) {
+    console.error('Failed to fetch student orders:', error.code || error.message);
+    return res.status(500).json({
+      status: 'error',
+      message: 'Failed to load your orders.',
+    });
+  }
+});
+
 // GET /api/orders/student/:collegeId
-// Returns ONLY orders belonging to the supplied student college ID (all statuses, newest first)
-router.get('/student/:collegeId', async (req, res) => {
+// Returns ONLY orders belonging to the supplied student college ID.
+// Students may only query their own college ID; admins may query any student.
+router.get(
+  '/student/:collegeId',
+  authenticate,
+  authorize('student', 'admin'),
+  async (req, res) => {
   const collegeId =
     typeof req.params.collegeId === 'string'
       ? req.params.collegeId.trim().toUpperCase()
       : '';
+
+  if (
+    req.user.role === 'student' &&
+    (!req.user.collegeId || req.user.collegeId.toUpperCase() !== collegeId)
+  ) {
+    return res.status(403).json({
+      status: 'error',
+      code: 'FORBIDDEN',
+      message: 'You can only view your own orders.',
+    });
+  }
 
   if (
     collegeId.length < 3 ||
@@ -574,8 +649,8 @@ router.get('/student/:collegeId', async (req, res) => {
 });
 
 // GET /api/orders/:id
-// Returns one specific order (any status, including collected) with its items
-router.get('/:id', async (req, res) => {
+// Returns one specific order. Students may only access their own orders.
+router.get('/:id', authenticate, async (req, res) => {
   const orderId = Number(req.params.id);
 
   if (!Number.isInteger(orderId) || orderId <= 0) {
@@ -589,6 +664,7 @@ router.get('/:id', async (req, res) => {
     const [orderRows] = await pool.query(
       `SELECT
          o.id,
+         o.user_id,
          o.order_code,
          o.status,
          o.total_amount,
@@ -615,6 +691,14 @@ router.get('/:id', async (req, res) => {
     }
 
     const order = orderRows[0];
+
+    if (req.user.role === 'student' && order.user_id !== req.user.id) {
+      return res.status(403).json({
+        status: 'error',
+        code: 'FORBIDDEN',
+        message: 'You do not have permission to view this order.',
+      });
+    }
     const [itemRows] = await pool.query(
       `SELECT
          id,
@@ -664,8 +748,14 @@ router.get('/:id', async (req, res) => {
 });
 
 // PATCH /api/orders/:id/status
-// Moves an order forward through valid kitchen statuses only
-router.patch('/:id/status', async (req, res) => {
+// Role-restricted status updates:
+//   kitchen/admin: preparing, ready
+//   pickup/admin:  collected
+router.patch(
+  '/:id/status',
+  authenticate,
+  authorize('kitchen', 'pickup', 'admin'),
+  async (req, res) => {
   const orderId = Number(req.params.id);
   const nextStatus =
     typeof req.body?.status === 'string' ? req.body.status.trim() : '';
@@ -685,6 +775,30 @@ router.patch('/:id/status', async (req, res) => {
     return res.status(400).json({
       status: 'error',
       message: 'Status must be "preparing", "ready", or "collected".',
+    });
+  }
+
+  if (
+    (nextStatus === 'preparing' || nextStatus === 'ready') &&
+    req.user.role !== 'kitchen' &&
+    req.user.role !== 'admin'
+  ) {
+    return res.status(403).json({
+      status: 'error',
+      code: 'FORBIDDEN',
+      message: 'Only kitchen staff or admin can update preparation status.',
+    });
+  }
+
+  if (
+    nextStatus === 'collected' &&
+    req.user.role !== 'pickup' &&
+    req.user.role !== 'admin'
+  ) {
+    return res.status(403).json({
+      status: 'error',
+      code: 'FORBIDDEN',
+      message: 'Only pickup staff or admin can mark orders as collected.',
     });
   }
 

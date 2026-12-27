@@ -17,8 +17,6 @@ export interface OrderItemPayload {
 }
 
 export interface CreateOrderRequest {
-  studentName: string;
-  collegeId: string;
   items: OrderItemPayload[];
 }
 

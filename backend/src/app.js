@@ -4,6 +4,7 @@ require('dotenv').config();
 
 const { pool, testConnection } = require('./config/db');
 const { startOrderExpiryJob } = require('./services/orderExpiryService');
+const authRoutes = require('./routes/authRoutes');
 const menuRoutes = require('./routes/menuRoutes');
 const orderRoutes = require('./routes/orderRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
@@ -51,7 +52,10 @@ app.get('/api/health/db', async (req, res) => {
   }
 });
 
-// Menu routes
+// Authentication & RBAC routes
+app.use('/api/auth', authRoutes);
+
+// Menu routes (public read)
 app.use('/api/menu', menuRoutes);
 
 // Order routes

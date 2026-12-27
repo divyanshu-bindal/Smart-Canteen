@@ -12,7 +12,12 @@ function generateMockPaymentId() {
   return `MOCK-PAY-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
 }
 
-async function processMockPayment({ orderId, outcome, failureReason }) {
+async function processMockPayment({
+  orderId,
+  outcome,
+  failureReason,
+  requesterUserId,
+}) {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -21,6 +26,7 @@ async function processMockPayment({ orderId, outcome, failureReason }) {
     const [orderRows] = await connection.query(
       `SELECT
          id,
+         user_id,
          order_code,
          status,
          total_amount,
@@ -42,6 +48,18 @@ async function processMockPayment({ orderId, outcome, failureReason }) {
     }
 
     const order = orderRows[0];
+
+    // Students may only pay for their own orders
+    if (
+      requesterUserId !== undefined &&
+      order.user_id !== requesterUserId
+    ) {
+      throw createHttpError(
+        403,
+        'You do not have permission to pay for this order.',
+        { code: 'FORBIDDEN' }
+      );
+    }
 
     // 2. Lock existing payment attempts for this order (for idempotency & retries)
     const [paymentRows] = await connection.query(

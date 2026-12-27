@@ -11,7 +11,7 @@ Last verified against the codebase on `2026-12-20`.
 ## Current Technology Stack
 
 - **Frontend (`frontend/`):** React `^19.3.1`, React DOM `^19.3.1`, TypeScript `~7.0.2`, Vite `^8.4.3`, `oxlint` `^1.97.0`, plain CSS (`src/index.css`, `src/App.css`)
-- **Backend (`backend/`):** Node.js (`v24.21.0`), Express `^5.3.0` (CommonJS), `cors` `^2.8.6`, `dotenv` `^18.0.10`, `mysql2` `^3.27.0`
+- **Backend (`backend/`):** Node.js (`v24.21.0`), Express `^5.3.0` (CommonJS), `cors` `^2.8.6`, `dotenv` `^18.0.10`, `mysql2` `^3.27.0`, `bcryptjs`, `jsonwebtoken`
 - **Database:** MySQL `9.7.1`, database `jiet_canteen` (InnoDB, `utf8mb4`)
 - **Live updates:** REST API polling every 3 seconds (Kitchen, Pickup, Student order tracking)
 
@@ -33,12 +33,18 @@ Seed data (`backend/src/db/seed.sql`): 5 categories and 14 sample JIET canteen m
 - `GET /api/health` — server health check (`backend/src/app.js`)
 - `GET /api/health/db` — read-only MySQL connection check (`backend/src/app.js`)
 - `GET /api/menu` — list available menu items joined with category names (`backend/src/routes/menuRoutes.js`)
-- `POST /api/orders` — validate cart, atomically reserve stock in a transaction (`FOR UPDATE`), create order (`pending_payment`), `order_items`, `inventory_reservations`, and initial `mock` payment row (`backend/src/routes/orderRoutes.js`)
-- `GET /api/orders` — list active kitchen/pickup orders (`pending_payment`, `paid`, `preparing`, `ready`) with batched items (`backend/src/routes/orderRoutes.js`)
-- `GET /api/orders/student/:collegeId` — list orders for a specific student college ID (`backend/src/routes/orderRoutes.js`)
-- `GET /api/orders/:id` — fetch one order (any status, including `collected` and `expired`) with items and timestamps (`backend/src/routes/orderRoutes.js`)
-- `PATCH /api/orders/:id/status` — transactional status updates (`paid` → `preparing` → `ready` → `collected`; unpaid `pending_payment` orders rejected with `409`) (`backend/src/routes/orderRoutes.js`)
-- `POST /api/payments/mock` — transactional, idempotent simulated payment endpoint (`outcome`: `"success"` or `"failed"`). Verifies `pending_payment` status and active unexpired reservations with `FOR UPDATE` row locks (`backend/src/routes/paymentRoutes.js`, `backend/src/services/paymentService.js`)
+- `POST /api/auth/register` — public **student-only** registration with `bcryptjs` password hashing (`backend/src/routes/authRoutes.js`)
+- `POST /api/auth/login` — login by college ID / username or email + password, returns JWT (`backend/src/routes/authRoutes.js`)
+- `GET /api/auth/me` — returns currently authenticated user profile (`backend/src/routes/authRoutes.js`)
+- `POST /api/auth/staff` — **admin-only** creation of `kitchen`, `pickup`, or `admin` accounts (`backend/src/routes/authRoutes.js`)
+- `GET /api/auth/users` — **admin-only** user list without `password_hash` (`backend/src/routes/authRoutes.js`)
+- `POST /api/orders` — **student-only**: validate cart, atomically reserve stock in a transaction (`FOR UPDATE`), create order (`pending_payment`), `order_items`, `inventory_reservations`, and initial `mock` payment row using authenticated `req.user.id` (`backend/src/routes/orderRoutes.js`)
+- `GET /api/orders` — **kitchen/pickup/admin-only**: list active kitchen/pickup orders (`pending_payment`, `paid`, `preparing`, `ready`) with batched items (`backend/src/routes/orderRoutes.js`)
+- `GET /api/orders/my` — **student-only**: list orders for the logged-in student (`backend/src/routes/orderRoutes.js`)
+- `GET /api/orders/student/:collegeId` — **student (own only) / admin**: list orders for a specific student college ID (`backend/src/routes/orderRoutes.js`)
+- `GET /api/orders/:id` — **authenticated (students own only)**: fetch one order with items and timestamps (`backend/src/routes/orderRoutes.js`)
+- `PATCH /api/orders/:id/status` — **role-restricted** transactional status updates (`kitchen`/`admin`: `paid → preparing → ready`; `pickup`/`admin`: `ready → collected`) (`backend/src/routes/orderRoutes.js`)
+- `POST /api/payments/mock` — **student-only (own order)**: transactional, idempotent simulated payment endpoint (`outcome`: `"success"` or `"failed"`) (`backend/src/routes/paymentRoutes.js`, `backend/src/services/paymentService.js`)
 
 Background service: `backend/src/services/orderExpiryService.js` runs on startup and every 30 seconds to expire unpaid `pending_payment` orders past `reservation_expires_at`, release `active` reservations once, restore `menu_items.stock_qty`, and mark `initiated` payments as `failed`.
 
@@ -56,20 +62,20 @@ Background service: `backend/src/services/orderExpiryService.js` runs on startup
 - Automatic unpaid order expiry & single-release stock restoration (verified end-to-end with before/after stock checks)
 - Simulated (mock) payment backend (`POST /api/payments/mock`, `paymentService.js`) with transaction/row locking, reservation expiry verification, failure + retry support, idempotency, and kitchen API restricted to `paid → preparing` (verified end-to-end)
 - Frontend simulated payment workflow (`payment.ts`, `paymentApi.ts`, updated `OrderConfirmation.tsx`) with **Pay Now**, **Simulate Success / Failure**, loading/duplicate-click guard, failure retry, expired reservation handling, and `KitchenDashboard.tsx` filtered to display only paid/preparing/ready orders (build verified)
+- Authentication & Role-Based Access Control (RBAC): `bcryptjs` password hashing, JWT auth middleware (`authMiddleware.js`), student-only public signup, admin-only staff creation (`POST /api/auth/staff`), CLI script for initial admin (`backend/src/db/createAdmin.js`), backend RBAC + ownership enforcement on orders/payments, `LoginPage.tsx`, `AdminPanel.tsx`, and role-based frontend navigation (7/7 E2E tests passed)
 - Git initialized on `main`, initial commit pushed to GitHub (`origin/main`)
 
 ## Pending Features
 
 - Late payment success after expiry auto-refund handling (if real gateway webhooks are ever added)
-- Authentication & role-based access control (`bcrypt`, JWT, staff accounts, protected routes)
-- Admin / Operator Dashboard (categories, menu CRUD, safe incremental restocking, orders/payments view)
+- Admin / Operator Dashboard expansion (categories, menu CRUD, safe incremental restocking, orders/payments view)
 - Refund request and Admin approval/processing workflow
 - Automated test suite & concurrent checkout race test
 - Optional future upgrades: Socket.IO for real-time updates; real payment gateway (Razorpay / Digi Campus) only if approved by the college
 
 ## Known Limitations
 
-- **No authentication / RBAC:** Kitchen and Pickup views are open via header tabs; `POST /api/orders` and `GET /api/orders/student/:collegeId` rely on the submitted college ID without login.
+- **Initial admin account:** No default admin password is seeded. Create the first admin locally using `backend/src/db/createAdmin.js` with `ADMIN_NAME`, `ADMIN_USERNAME`, `ADMIN_PASSWORD` env vars.
 - **Simulated payments only:** No real payment gateway or merchant credentials are integrated. Backend `POST /api/payments/mock` and frontend demo buttons simulate payment success, failure, and retry. Kitchen rejects `pending_payment → preparing` (`409`) and hides unpaid orders.
 - **Hardcoded API URL:** `http://localhost:5000` is hardcoded in `frontend/src/api/menuApi.ts` and `frontend/src/api/orderApi.ts`.
 - **Manual restart for `.env` changes:** `node --watch` watches `.js` files only, not `backend/.env`.
@@ -80,7 +86,7 @@ Background service: `backend/src/services/orderExpiryService.js` runs on startup
 
 ## Recommended Next Development Task
 
-Implement **Authentication & Role-Based Access Control (RBAC)**:
-1. Add `bcrypt` and `jsonwebtoken` (with `JWT_SECRET` in `backend/.env`).
-2. Build register/login APIs using the existing `users` table (`student`, `kitchen`, `pickup`, `admin`).
-3. Protect Kitchen, Pickup, and Admin endpoints and views by role, and switch `POST /api/orders` to read `user_id` from the authenticated student's token.
+Expand the **Admin / Operator Dashboard** (protected by existing `admin` RBAC):
+1. Add admin APIs and UI for managing categories, menu items, prices, and availability toggles.
+2. Add safe incremental restocking (`stock_qty = stock_qty + ?`).
+3. Add orders, payments, and refund request/approval views.

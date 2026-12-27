@@ -1,43 +1,42 @@
 import { useEffect, useState } from 'react';
+import {
+  fetchCurrentUser,
+  getStoredToken,
+  setStoredToken,
+} from './api/authApi';
 import { fetchMenuItems } from './api/menuApi';
 import { createOrder } from './api/orderApi';
+import { AdminPanel } from './components/AdminPanel';
 import { CartSection } from './components/CartSection';
 import { KitchenDashboard } from './components/KitchenDashboard';
+import { LoginPage } from './components/LoginPage';
 import { MyOrders } from './components/MyOrders';
 import { OrderConfirmation } from './components/OrderConfirmation';
 import { PickupDashboard } from './components/PickupDashboard';
+import type { AuthUser, UserRole } from './types/auth';
 import type { CartItem } from './types/cart';
 import type { MenuItem } from './types/menu';
-import type { CreatedOrder, StoredOrderRef, TrackedOrder } from './types/order';
+import type { CreatedOrder, TrackedOrder } from './types/order';
 import './App.css';
 
-const COLLEGE_ID_STORAGE_KEY = 'jiet_canteen_college_id';
-const SAVED_ORDERS_STORAGE_KEY = 'jiet_canteen_orders';
-
-function readSavedCollegeId(): string {
-  try {
-    return window.localStorage.getItem(COLLEGE_ID_STORAGE_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-function readSavedOrders(): StoredOrderRef[] {
-  try {
-    const raw = window.localStorage.getItem(SAVED_ORDERS_STORAGE_KEY);
-    if (!raw) {
-      return [];
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as StoredOrderRef[]) : [];
-  } catch {
-    return [];
-  }
-}
+type ActiveView = 'student' | 'kitchen' | 'pickup' | 'admin';
 
 interface CategoryGroup {
   name: string;
   items: MenuItem[];
+}
+
+function defaultViewForRole(role: UserRole): ActiveView {
+  switch (role) {
+    case 'kitchen':
+      return 'kitchen';
+    case 'pickup':
+      return 'pickup';
+    case 'admin':
+      return 'admin';
+    default:
+      return 'student';
+  }
 }
 
 function groupByCategory(items: MenuItem[]): CategoryGroup[] {
@@ -86,12 +85,19 @@ function getStockStatus(stockQty: number): { label: string; className: string } 
 }
 
 function App() {
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState<boolean>(() =>
+    Boolean(getStoredToken())
+  );
+  const [showLogin, setShowLogin] = useState<boolean>(false);
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
+
   const [items, setItems] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState<number>(0);
 
-  const [activeView, setActiveView] = useState<'student' | 'kitchen' | 'pickup'>('student');
+  const [activeView, setActiveView] = useState<ActiveView>('student');
   const [studentSection, setStudentSection] = useState<'menu' | 'my-orders'>('menu');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [showCart, setShowCart] = useState<boolean>(false);
@@ -99,8 +105,33 @@ function App() {
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [trackedOrder, setTrackedOrder] = useState<CreatedOrder | TrackedOrder | null>(null);
 
-  const [savedCollegeId, setSavedCollegeId] = useState<string>(() => readSavedCollegeId());
-  const [savedOrderRefs, setSavedOrderRefs] = useState<StoredOrderRef[]>(() => readSavedOrders());
+  // Restore existing login session on page load
+  useEffect(() => {
+    const token = getStoredToken();
+    if (!token) {
+      return;
+    }
+
+    let active = true;
+    fetchCurrentUser()
+      .then((user) => {
+        if (!active) return;
+        setCurrentUser(user);
+        setActiveView(defaultViewForRole(user.role));
+      })
+      .catch(() => {
+        if (!active) return;
+        setStoredToken(null);
+        setCurrentUser(null);
+      })
+      .finally(() => {
+        if (active) setAuthChecking(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -135,35 +166,29 @@ function App() {
     };
   }, [reloadKey]);
 
-  function persistCollegeId(collegeId: string) {
-    const normalized = collegeId.trim().toUpperCase();
-    setSavedCollegeId(normalized);
-    try {
-      window.localStorage.setItem(COLLEGE_ID_STORAGE_KEY, normalized);
-    } catch {
-      // Ignore storage errors (e.g., private browsing quota)
-    }
+  function handleAuthenticated(token: string, user: AuthUser) {
+    setStoredToken(token);
+    setCurrentUser(user);
+    setShowLogin(false);
+    setLoginNotice(null);
+    setActiveView(defaultViewForRole(user.role));
+    setCheckoutError(null);
   }
 
-  function persistOrderRef(order: CreatedOrder) {
-    const newRef: StoredOrderRef = {
-      id: order.id,
-      orderCode: order.orderCode,
-      collegeId: order.collegeId,
-      studentName: order.studentName,
-    };
+  function handleLogout() {
+    setStoredToken(null);
+    setCurrentUser(null);
+    setActiveView('student');
+    setStudentSection('menu');
+    setTrackedOrder(null);
+    setShowCart(false);
+    setCheckoutError(null);
+    setShowLogin(false);
+  }
 
-    setSavedOrderRefs((prev) => {
-      const next = [newRef, ...prev.filter((entry) => entry.id !== newRef.id)].slice(0, 20);
-      try {
-        window.localStorage.setItem(SAVED_ORDERS_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage errors
-      }
-      return next;
-    });
-
-    persistCollegeId(order.collegeId);
+  function promptLogin(message?: string) {
+    setLoginNotice(message || null);
+    setShowLogin(true);
   }
 
   function addToCart(menuItem: MenuItem) {
@@ -214,22 +239,22 @@ function App() {
     setCart([]);
   }
 
-  async function handleCheckout(studentName: string, collegeId: string) {
+  async function handleCheckout() {
+    if (!currentUser || currentUser.role !== 'student') {
+      promptLogin('Please sign in with a student account to place your order.');
+      return;
+    }
+
     setSubmittingOrder(true);
     setCheckoutError(null);
 
     try {
       const order = await createOrder({
-        studentName,
-        collegeId,
         items: cart.map((entry) => ({
           menuItemId: entry.item.id,
           quantity: entry.quantity,
         })),
       });
-
-      // Persist order ID, token and college ID so tracking survives navigation & reloads
-      persistOrderRef(order);
 
       // Clear cart ONLY after backend confirms order creation
       setCart([]);
@@ -252,6 +277,8 @@ function App() {
   }
 
   function goToMenu() {
+    setActiveView('student');
+    setShowLogin(false);
     setStudentSection('menu');
     setTrackedOrder(null);
     setShowCart(false);
@@ -259,6 +286,12 @@ function App() {
   }
 
   function goToMyOrders() {
+    if (!currentUser || currentUser.role !== 'student') {
+      promptLogin('Please sign in with a student account to view your orders.');
+      return;
+    }
+    setActiveView('student');
+    setShowLogin(false);
     setStudentSection('my-orders');
     setTrackedOrder(null);
     setShowCart(false);
@@ -277,6 +310,24 @@ function App() {
 
   const categories = groupByCategory(items);
 
+  // Role-based visible dashboard tabs
+  const canSeeStudent = !currentUser || currentUser.role === 'student';
+  const canSeeKitchen =
+    currentUser?.role === 'kitchen' || currentUser?.role === 'admin';
+  const canSeePickup =
+    currentUser?.role === 'pickup' || currentUser?.role === 'admin';
+  const canSeeAdmin = currentUser?.role === 'admin';
+
+  const resolvedView: ActiveView =
+    (activeView === 'kitchen' && !canSeeKitchen) ||
+    (activeView === 'pickup' && !canSeePickup) ||
+    (activeView === 'admin' && !canSeeAdmin) ||
+    (activeView === 'student' && !canSeeStudent)
+      ? currentUser
+        ? defaultViewForRole(currentUser.role)
+        : 'student'
+      : activeView;
+
   return (
     <div className="page">
       <header className="header">
@@ -287,31 +338,60 @@ function App() {
           </div>
 
           <div className="header-actions">
-            <nav className="view-nav" aria-label="Dashboard switcher">
-              <button
-                type="button"
-                className={`nav-tab ${activeView === 'student' ? 'nav-tab-active' : ''}`}
-                onClick={() => setActiveView('student')}
-              >
-                Student
-              </button>
-              <button
-                type="button"
-                className={`nav-tab ${activeView === 'kitchen' ? 'nav-tab-active' : ''}`}
-                onClick={() => setActiveView('kitchen')}
-              >
-                Kitchen
-              </button>
-              <button
-                type="button"
-                className={`nav-tab ${activeView === 'pickup' ? 'nav-tab-active' : ''}`}
-                onClick={() => setActiveView('pickup')}
-              >
-                Pickup
-              </button>
-            </nav>
+            {currentUser && (canSeeKitchen || canSeePickup || canSeeAdmin) && (
+              <nav className="view-nav" aria-label="Dashboard switcher">
+                {canSeeStudent && (
+                  <button
+                    type="button"
+                    className={`nav-tab ${resolvedView === 'student' && !showLogin ? 'nav-tab-active' : ''}`}
+                    onClick={() => {
+                      setShowLogin(false);
+                      setActiveView('student');
+                    }}
+                  >
+                    Student
+                  </button>
+                )}
+                {canSeeKitchen && (
+                  <button
+                    type="button"
+                    className={`nav-tab ${resolvedView === 'kitchen' && !showLogin ? 'nav-tab-active' : ''}`}
+                    onClick={() => {
+                      setShowLogin(false);
+                      setActiveView('kitchen');
+                    }}
+                  >
+                    Kitchen
+                  </button>
+                )}
+                {canSeePickup && (
+                  <button
+                    type="button"
+                    className={`nav-tab ${resolvedView === 'pickup' && !showLogin ? 'nav-tab-active' : ''}`}
+                    onClick={() => {
+                      setShowLogin(false);
+                      setActiveView('pickup');
+                    }}
+                  >
+                    Pickup
+                  </button>
+                )}
+                {canSeeAdmin && (
+                  <button
+                    type="button"
+                    className={`nav-tab ${resolvedView === 'admin' && !showLogin ? 'nav-tab-active' : ''}`}
+                    onClick={() => {
+                      setShowLogin(false);
+                      setActiveView('admin');
+                    }}
+                  >
+                    Admin
+                  </button>
+                )}
+              </nav>
+            )}
 
-            {activeView === 'student' && (
+            {canSeeStudent && !showLogin && (
               <button
                 type="button"
                 className="cart-toggle-button"
@@ -330,10 +410,36 @@ function App() {
                   : `Cart (${totalCount}) · ${formatPaise(totalPaise)}`}
               </button>
             )}
+
+            {currentUser ? (
+              <div className="user-bar">
+                <span className="user-chip">
+                  <strong>{currentUser.fullName}</strong>
+                  <span className={`role-tag role-${currentUser.role}`}>
+                    {currentUser.role}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="refresh-button"
+                  onClick={handleLogout}
+                >
+                  Logout
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="refresh-button"
+                onClick={() => promptLogin()}
+              >
+                Sign In
+              </button>
+            )}
           </div>
         </div>
 
-        {activeView === 'student' && (
+        {canSeeStudent && !showLogin && (
           <nav className="student-subnav" aria-label="Student navigation">
             <button
               type="button"
@@ -351,17 +457,29 @@ function App() {
               }`}
               onClick={goToMyOrders}
             >
-              My Orders{savedOrderRefs.length > 0 ? ` (${savedOrderRefs.length})` : ''}
+              My Orders
             </button>
           </nav>
         )}
       </header>
 
       <main className="main">
-        {activeView === 'kitchen' ? (
+        {authChecking ? (
+          <div className="state-box" role="status">
+            Checking session...
+          </div>
+        ) : showLogin ? (
+          <LoginPage
+            notice={loginNotice}
+            onAuthenticated={handleAuthenticated}
+            onCancel={canSeeStudent ? () => setShowLogin(false) : undefined}
+          />
+        ) : resolvedView === 'kitchen' && canSeeKitchen ? (
           <KitchenDashboard />
-        ) : activeView === 'pickup' ? (
+        ) : resolvedView === 'pickup' && canSeePickup ? (
           <PickupDashboard />
+        ) : resolvedView === 'admin' && canSeeAdmin ? (
+          <AdminPanel />
         ) : showCart ? (
           <CartSection
             cart={cart}
@@ -369,13 +487,17 @@ function App() {
             totalPaise={totalPaise}
             submitting={submittingOrder}
             checkoutError={checkoutError}
+            currentUser={currentUser}
             onUpdateQuantity={updateQuantity}
             onRemoveItem={removeFromCart}
             onClearCart={clearCart}
             onBackToMenu={goToMenu}
             onCheckout={handleCheckout}
+            onRequireLogin={() =>
+              promptLogin('Sign in with a student account to complete checkout.')
+            }
           />
-        ) : studentSection === 'my-orders' ? (
+        ) : studentSection === 'my-orders' && currentUser?.role === 'student' ? (
           trackedOrder ? (
             <OrderConfirmation
               order={trackedOrder}
@@ -384,9 +506,6 @@ function App() {
             />
           ) : (
             <MyOrders
-              savedCollegeId={savedCollegeId}
-              savedOrderRefs={savedOrderRefs}
-              onCollegeIdChange={persistCollegeId}
               onTrackOrder={(order) => setTrackedOrder(order)}
               onBackToMenu={goToMenu}
             />
