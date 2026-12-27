@@ -1,11 +1,11 @@
 # JIET Digital Canteen Management System — Progress
 
-Last verified against the codebase on `2026-12-20`.
+Last verified against the codebase on `2026-12-27`.
 
 ## Git Status
 
 - **Current branch:** `main` (tracking `origin/main`)
-- **Latest commit:** `ec4488f` — `Implement authentication and role-based access control`
+- **Latest commit:** `29e5de2` — `Implement admin dashboard and management APIs`
 - **Remote:** `https://github.com/divyanshu-bindal/Smart-Canteen.git`
 
 ## Current Technology Stack
@@ -52,7 +52,7 @@ Seed data (`backend/src/db/seed.sql`): 5 categories and 14 sample JIET canteen m
 - `GET /api/orders` — **kitchen/pickup/admin-only**: list active kitchen/pickup orders (`pending_payment`, `paid`, `preparing`, `ready`) with batched items (`backend/src/routes/orderRoutes.js`)
 - `GET /api/orders/my` — **student-only**: list orders for the logged-in student (`backend/src/routes/orderRoutes.js`)
 - `GET /api/orders/student/:collegeId` — **student (own only) / admin**: list orders for a specific student college ID (`backend/src/routes/orderRoutes.js`)
-- `GET /api/orders/:id` — **authenticated (students own only)**: fetch one order with items and timestamps (`backend/src/routes/orderRoutes.js`)
+- `GET /api/orders/:id` — **role-scoped**: students own orders only; `kitchen` (`paid`, `preparing`, `ready`); `pickup` (`ready`, `collected`); `admin` all orders; `403` otherwise (`backend/src/routes/orderRoutes.js`)
 - `PATCH /api/orders/:id/status` — **role-restricted** transactional status updates (`kitchen`/`admin`: `paid → preparing → ready`; `pickup`/`admin`: `ready → collected`) (`backend/src/routes/orderRoutes.js`)
 - `POST /api/payments/mock` — **student-only (own order)**: transactional, idempotent simulated payment endpoint (`outcome`: `"success"` or `"failed"`) (`backend/src/routes/paymentRoutes.js`, `backend/src/services/paymentService.js`)
 
@@ -98,6 +98,31 @@ Background service: `backend/src/services/orderExpiryService.js` runs on startup
 - **Stale cart stock snapshot:** `CartItem.item` caches the `MenuItem` snapshot from when it was added (backend still enforces live stock).
 - **Placeholder test script:** `backend/package.json` still has the default failing `test` script.
 - **Unused Vite template assets:** `frontend/src/assets/hero.png`, `react.svg`, `vite.svg`, `frontend/public/icons.svg`, and `frontend/README.md`.
+
+## End-to-End Audit Results (`2026-12-27`)
+
+- **Backend syntax checks:** Passed (`node --check` on all `.js` files in `backend/src`).
+- **Frontend production build:** Passed (`tsc -b && vite build` in `191ms`, 0 errors).
+- **Automated E2E API audit (using temporary `AUD*` records, fully cleaned up):** **45 / 45 passed, 0 failed** covering:
+  1. Student registration (ignores supplied `role: 'admin'`), duplicate rejection (`409`), login, `/api/auth/me`, wrong password (`401`).
+  2. Public menu browsing (shows enabled, hides disabled) and stock/quantity validation (`409 INSUFFICIENT_STOCK`, `409 ITEM_UNAVAILABLE`, `400`).
+  3. Transactional order placement & atomic stock reservation.
+  4. Mock payment failure, retry success, no double stock deduction, reservation `consumed`, idempotency, and post-paid failure rejection (`409`).
+  5. Unpaid order expiry & single-release stock restoration across repeated expiry runs.
+  6. Kitchen workflow: blocks `pending_payment → preparing` (`409`), blocks `paid → ready` (`409`), allows `paid → preparing → ready`, blocks kitchen from `collected` (`403`).
+  7. Pickup workflow: blocks `preparing → collected` (`409`), allows `ready → collected`.
+  8. Student order history/tracking (`GET /api/orders/my`, `GET /api/orders/:id`) and cross-student isolation (`403`).
+  9. Admin menu CRUD (edit preserves stock, safe delete returns `409` on referenced item and `200` on unused item), inventory incremental/set/underflow (`409`), order overview filter/search, self-deactivation block (`409`), and user deactivation.
+  10. RBAC cross-role checks (`403` across student/kitchen/pickup/admin boundaries).
+  11. Inactive account login (`403`) & existing JWT rejection (`401`), malformed/expired JWT (`401`), and input validation (`400`).
+- **Database cleanup:** Verified `0` leftover temporary audit users and `0` leftover temporary menu items.
+- **Final backend hardening (`2026-12-27`):**
+  - Tightened `GET /api/orders/:id` in `backend/src/routes/orderRoutes.js` to enforce role-scoped order status access (`student`: own only; `kitchen`: `paid`, `preparing`, `ready`; `pickup`: `ready`, `collected`; `admin`: all; `403` otherwise).
+  - Confirmed `findOrCreateStudent` had zero code references and removed it from `backend/src/routes/orderRoutes.js`.
+  - Focused role-based order access tests: **33 / 33 passed, 0 failed** (using temporary `HRD*` records, cleaned up afterward).
+  - Backend syntax checks passed (`node --check` on all `.js` files in `backend/src`) and frontend production build passed (`tsc -b && vite build` in `244ms`).
+- **Minor non-blocking observations:**
+  - Interactive browser UI checks (logout button click, cart UI interactions, responsive layout rendering) were not automated in this run.
 
 ## Recommended Next Development Task
 

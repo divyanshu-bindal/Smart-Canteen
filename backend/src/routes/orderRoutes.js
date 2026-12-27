@@ -94,67 +94,11 @@ function validateOrderPayload(body) {
   return { items: normalizedItems };
 }
 
-// Reuses existing users table without schema changes until authentication is added.
-// Guest/checkout students get a non-loginable password hash placeholder.
-async function findOrCreateStudent(connection, studentName, collegeId) {
-  const placeholderEmail = `${collegeId.toLowerCase()}@student.jiet.local`;
-
-  const [existingRows] = await connection.query(
-    `SELECT id, full_name, role, is_active
-     FROM users
-     WHERE roll_number = ? OR email = ?
-     LIMIT 1
-     FOR UPDATE`,
-    [collegeId, placeholderEmail]
-  );
-
-  if (existingRows.length > 0) {
-    const existing = existingRows[0];
-    if (existing.role !== 'student' || !existing.is_active) {
-      throw createHttpError(
-        403,
-        'This college ID cannot be used for student checkout.'
-      );
-    }
-    return {
-      userId: existing.id,
-      displayName: studentName,
-    };
-  }
-
-  const nonLoginHash = `!checkout-no-login-${crypto.randomBytes(16).toString('hex')}`;
-
-  await connection.query(
-    `INSERT IGNORE INTO users (full_name, email, password_hash, roll_number, role, is_active)
-     VALUES (?, ?, ?, ?, 'student', TRUE)`,
-    [studentName, placeholderEmail, nonLoginHash, collegeId]
-  );
-
-  const [createdRows] = await connection.query(
-    `SELECT id, role, is_active
-     FROM users
-     WHERE roll_number = ? OR email = ?
-     LIMIT 1`,
-    [collegeId, placeholderEmail]
-  );
-
-  if (createdRows.length === 0) {
-    throw createHttpError(500, 'Failed to create student record for checkout.');
-  }
-
-  const created = createdRows[0];
-  if (created.role !== 'student' || !created.is_active) {
-    throw createHttpError(
-      403,
-      'This college ID cannot be used for student checkout.'
-    );
-  }
-
-  return {
-    userId: created.id,
-    displayName: studentName,
-  };
-}
+// Operational statuses each staff role is permitted to view via GET /api/orders/:id
+const ROLE_ORDER_ACCESS_STATUSES = {
+  kitchen: ['paid', 'preparing', 'ready'],
+  pickup: ['ready', 'collected'],
+};
 
 // POST /api/orders
 // Validates cart, locks & reserves stock atomically, and creates a pending_payment order for the logged-in student
@@ -649,7 +593,11 @@ router.get(
 });
 
 // GET /api/orders/:id
-// Returns one specific order. Students may only access their own orders.
+// Role-scoped order detail access:
+//   student: own orders only
+//   kitchen: paid, preparing, ready
+//   pickup:  ready, collected
+//   admin:   all orders
 router.get('/:id', authenticate, async (req, res) => {
   const orderId = Number(req.params.id);
 
@@ -692,7 +640,17 @@ router.get('/:id', authenticate, async (req, res) => {
 
     const order = orderRows[0];
 
-    if (req.user.role === 'student' && order.user_id !== req.user.id) {
+    const role = req.user.role;
+    let allowed = false;
+    if (role === 'admin') {
+      allowed = true;
+    } else if (role === 'student') {
+      allowed = order.user_id === req.user.id;
+    } else if (Object.prototype.hasOwnProperty.call(ROLE_ORDER_ACCESS_STATUSES, role)) {
+      allowed = ROLE_ORDER_ACCESS_STATUSES[role].includes(order.status);
+    }
+
+    if (!allowed) {
       return res.status(403).json({
         status: 'error',
         code: 'FORBIDDEN',
