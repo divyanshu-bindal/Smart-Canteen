@@ -5,7 +5,7 @@ Last verified against the codebase on `2026-12-20`.
 ## Git Status
 
 - **Current branch:** `main` (tracking `origin/main`)
-- **Latest commit:** `2a28129` — `Initial commit: JIET Digital Canteen MVP`
+- **Latest commit:** `ec4488f` — `Implement authentication and role-based access control`
 - **Remote:** `https://github.com/divyanshu-bindal/Smart-Canteen.git`
 
 ## Current Technology Stack
@@ -38,6 +38,16 @@ Seed data (`backend/src/db/seed.sql`): 5 categories and 14 sample JIET canteen m
 - `GET /api/auth/me` — returns currently authenticated user profile (`backend/src/routes/authRoutes.js`)
 - `POST /api/auth/staff` — **admin-only** creation of `kitchen`, `pickup`, or `admin` accounts (`backend/src/routes/authRoutes.js`)
 - `GET /api/auth/users` — **admin-only** user list without `password_hash` (`backend/src/routes/authRoutes.js`)
+- `PATCH /api/auth/users/:id/status` — **admin-only** activate/deactivate accounts (prevents self-deactivation and deactivating last active admin) (`backend/src/routes/authRoutes.js`)
+- `GET /api/admin/categories` — **admin-only** list categories for menu management (`backend/src/routes/adminRoutes.js`)
+- `GET /api/admin/menu` — **admin-only** list all menu items including disabled items (`backend/src/routes/adminRoutes.js`)
+- `POST /api/admin/menu` — **admin-only** create menu item with validation (`backend/src/routes/adminRoutes.js`)
+- `PUT /api/admin/menu/:id` — **admin-only** edit menu item details without overwriting reserved stock (`backend/src/routes/adminRoutes.js`)
+- `PATCH /api/admin/menu/:id/availability` — **admin-only** enable/disable menu item (`backend/src/routes/adminRoutes.js`)
+- `DELETE /api/admin/menu/:id` — **admin-only** safe delete (returns `409` if referenced by orders/reservations) (`backend/src/routes/adminRoutes.js`)
+- `GET /api/admin/inventory` — **admin-only** live stock and active reservation totals per item (`backend/src/routes/adminRoutes.js`)
+- `PATCH /api/admin/inventory/:id/stock` — **admin-only** transactional stock update (incremental `stock_qty = stock_qty + ?` or explicit set) (`backend/src/routes/adminRoutes.js`)
+- `GET /api/admin/orders` — **admin-only** view all orders across all statuses with status counts, status filter, and search (`backend/src/routes/adminRoutes.js`)
 - `POST /api/orders` — **student-only**: validate cart, atomically reserve stock in a transaction (`FOR UPDATE`), create order (`pending_payment`), `order_items`, `inventory_reservations`, and initial `mock` payment row using authenticated `req.user.id` (`backend/src/routes/orderRoutes.js`)
 - `GET /api/orders` — **kitchen/pickup/admin-only**: list active kitchen/pickup orders (`pending_payment`, `paid`, `preparing`, `ready`) with batched items (`backend/src/routes/orderRoutes.js`)
 - `GET /api/orders/my` — **student-only**: list orders for the logged-in student (`backend/src/routes/orderRoutes.js`)
@@ -63,12 +73,17 @@ Background service: `backend/src/services/orderExpiryService.js` runs on startup
 - Simulated (mock) payment backend (`POST /api/payments/mock`, `paymentService.js`) with transaction/row locking, reservation expiry verification, failure + retry support, idempotency, and kitchen API restricted to `paid → preparing` (verified end-to-end)
 - Frontend simulated payment workflow (`payment.ts`, `paymentApi.ts`, updated `OrderConfirmation.tsx`) with **Pay Now**, **Simulate Success / Failure**, loading/duplicate-click guard, failure retry, expired reservation handling, and `KitchenDashboard.tsx` filtered to display only paid/preparing/ready orders (build verified)
 - Authentication & Role-Based Access Control (RBAC): `bcryptjs` password hashing, JWT auth middleware (`authMiddleware.js`), student-only public signup, admin-only staff creation (`POST /api/auth/staff`), CLI script for initial admin (`backend/src/db/createAdmin.js`), backend RBAC + ownership enforcement on orders/payments, `LoginPage.tsx`, `AdminPanel.tsx`, and role-based frontend navigation (7/7 E2E tests passed)
+- Complete Admin Dashboard (`backend/src/routes/adminRoutes.js`, `PATCH /api/auth/users/:id/status`, `frontend/src/api/adminApi.ts`, `frontend/src/types/admin.ts`, responsive tabbed `AdminPanel.tsx`):
+  - Menu management: create, edit, enable/disable, and safe delete (blocks deletion if referenced by order history/reservations)
+  - Inventory management: live stock & active reservation totals, KPI cards, incremental restock (`-1`, `+5`, `+10`), and explicit set-stock control
+  - User management: list all accounts, create staff accounts, activate/deactivate accounts (prevents self-deactivation and deactivating the last active admin)
+  - Order overview: view all orders across all statuses with status count filters and search by token, student name, or college ID
 - Git initialized on `main`, initial commit pushed to GitHub (`origin/main`)
 
 ## Pending Features
 
 - Late payment success after expiry auto-refund handling (if real gateway webhooks are ever added)
-- Admin / Operator Dashboard expansion (categories, menu CRUD, safe incremental restocking, orders/payments view)
+- Category CRUD & payment/refund views in Admin Dashboard
 - Refund request and Admin approval/processing workflow
 - Automated test suite & concurrent checkout race test
 - Optional future upgrades: Socket.IO for real-time updates; real payment gateway (Razorpay / Digi Campus) only if approved by the college

@@ -154,3 +154,34 @@ export async function fetchAllUsers(): Promise<ManagedUser[]> {
 
   return data.users;
 }
+
+export async function updateUserActiveStatus(
+  userId: number,
+  isActive: boolean
+): Promise<ManagedUser> {
+  const response = await fetch(`${API_BASE_URL}/api/auth/users/${userId}/status`, {
+    method: 'PATCH',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ isActive }),
+  });
+
+  let data: { status: 'ok' | 'error'; user?: ManagedUser; message?: string } | null =
+    null;
+  try {
+    data = (await response.json()) as {
+      status: 'ok' | 'error';
+      user?: ManagedUser;
+      message?: string;
+    };
+  } catch {
+    // Ignore parse error
+  }
+
+  if (!response.ok || !data || data.status !== 'ok' || !data.user) {
+    throw new Error(
+      data?.message || `Failed to update user status (HTTP ${response.status}).`
+    );
+  }
+
+  return data.user;
+}

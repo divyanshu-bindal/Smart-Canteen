@@ -478,8 +478,8 @@ function App() {
           <KitchenDashboard />
         ) : resolvedView === 'pickup' && canSeePickup ? (
           <PickupDashboard />
-        ) : resolvedView === 'admin' && canSeeAdmin ? (
-          <AdminPanel />
+        ) : resolvedView === 'admin' && canSeeAdmin && currentUser ? (
+          <AdminPanel currentUser={currentUser} />
         ) : showCart ? (
           <CartSection
             cart={cart}

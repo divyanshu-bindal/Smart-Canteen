@@ -388,4 +388,115 @@ router.get('/users', authenticate, authorize('admin'), async (req, res) => {
   }
 });
 
+// PATCH /api/auth/users/:id/status
+// Admin-only endpoint to activate or deactivate a user account
+router.patch(
+  '/users/:id/status',
+  authenticate,
+  authorize('admin'),
+  async (req, res) => {
+    const userId = Number(req.params.id);
+    const isActive = req.body?.isActive;
+
+    if (!Number.isInteger(userId) || userId <= 0) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Invalid user ID.',
+      });
+    }
+
+    if (typeof isActive !== 'boolean') {
+      return res.status(400).json({
+        status: 'error',
+        message: 'isActive must be a boolean value.',
+      });
+    }
+
+    if (userId === req.user.id && !isActive) {
+      return res.status(409).json({
+        status: 'error',
+        code: 'CANNOT_DEACTIVATE_SELF',
+        message: 'You cannot deactivate your own admin account while signed in.',
+      });
+    }
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+
+      const [rows] = await connection.query(
+        `SELECT id, full_name, email, roll_number, role, is_active, created_at
+         FROM users
+         WHERE id = ?
+         LIMIT 1
+         FOR UPDATE`,
+        [userId]
+      );
+
+      if (rows.length === 0) {
+        await connection.rollback();
+        return res.status(404).json({
+          status: 'error',
+          message: `User #${userId} was not found.`,
+        });
+      }
+
+      const target = rows[0];
+
+      // Prevent deactivating the last active admin account
+      if (target.role === 'admin' && Boolean(target.is_active) && !isActive) {
+        const [[activeAdminCount]] = await connection.query(
+          `SELECT COUNT(*) AS cnt
+           FROM users
+           WHERE role = 'admin' AND is_active = TRUE`
+        );
+        if (activeAdminCount.cnt <= 1) {
+          await connection.rollback();
+          return res.status(409).json({
+            status: 'error',
+            code: 'LAST_ACTIVE_ADMIN',
+            message: 'Cannot deactivate the last active admin account.',
+          });
+        }
+      }
+
+      await connection.query(
+        'UPDATE users SET is_active = ? WHERE id = ?',
+        [isActive, userId]
+      );
+
+      await connection.commit();
+
+      return res.json({
+        status: 'ok',
+        message: isActive
+          ? `Account "${target.roll_number || target.email}" activated.`
+          : `Account "${target.roll_number || target.email}" deactivated.`,
+        user: {
+          id: target.id,
+          fullName: target.full_name,
+          email: target.email,
+          collegeId: target.roll_number,
+          role: target.role,
+          isActive,
+          createdAt: target.created_at,
+        },
+      });
+    } catch (error) {
+      try {
+        await connection.rollback();
+      } catch {
+        // Ignore rollback error
+      }
+      console.error('Failed to update user status:', error.code || error.message);
+      return res.status(500).json({
+        status: 'error',
+        message: 'Failed to update user account status.',
+      });
+    } finally {
+      connection.release();
+    }
+  }
+);
+
 module.exports = router;
