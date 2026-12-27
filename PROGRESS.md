@@ -5,7 +5,7 @@ Last verified against the codebase on `2026-12-27`.
 ## Git Status
 
 - **Current branch:** `main` (tracking `origin/main`)
-- **Latest commit:** `29e5de2` — `Implement admin dashboard and management APIs`
+- **Latest commit:** `a503243` — `Harden role-based order access and complete system testing`
 - **Remote:** `https://github.com/divyanshu-bindal/Smart-Canteen.git`
 
 ## Current Technology Stack
@@ -121,6 +121,7 @@ Background service: `backend/src/services/orderExpiryService.js` runs on startup
   - Confirmed `findOrCreateStudent` had zero code references and removed it from `backend/src/routes/orderRoutes.js`.
   - Focused role-based order access tests: **33 / 33 passed, 0 failed** (using temporary `HRD*` records, cleaned up afterward).
   - Backend syntax checks passed (`node --check` on all `.js` files in `backend/src`) and frontend production build passed (`tsc -b && vite build` in `244ms`).
+- **Finalized `README.md` (`2026-12-27`):** Rewritten for GitHub with accurate project structure, prerequisites, MySQL setup, `.env.example` configuration, secure initial admin CLI instructions, user roles/workflows, full API overview, clearly labeled mock-only payment notes, testing results, and current limitations.
 - **Minor non-blocking observations:**
   - Interactive browser UI checks (logout button click, cart UI interactions, responsive layout rendering) were not automated in this run.
 
